@@ -195,7 +195,7 @@ function App() {
                 <span className="book-edition">STUDENT NOTES · VOL. 01</span>
               </div>
             </div>
-            <div className="floating-note floating-note-top"><span className="floating-dot" /> 1,200+ notes shared</div>
+            <div className="floating-note floating-note-top"><span className="floating-dot" /> A growing notes library</div>
             <div className="floating-note floating-note-bottom"><span className="avatar avatar-gold">AM</span><span>From students,<br /><b>for students.</b></span></div>
             <span className="hero-star star-one">✳</span>
             <span className="hero-star star-two">✦</span>
