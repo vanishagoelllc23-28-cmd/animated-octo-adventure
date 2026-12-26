@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react'
 import {
   ArrowDownToLine,
   ArrowUpRight,
@@ -28,6 +28,62 @@ import {
 
 const STORAGE_KEY = 'lexnotes.notes.v1'
 const semesters = Array.from({ length: 10 }, (_, index) => index + 1)
+const focusableSelector =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function useDialogKeyboard<T extends HTMLElement>(
+  dialogRef: RefObject<T | null>,
+  onClose: () => void,
+) {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    dialogRef.current?.querySelector<HTMLElement>('.dialog-close')?.focus()
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const dialog = dialogRef.current
+      const focusable = Array.from(
+        dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? [],
+      ).filter((element) => element.getClientRects().length > 0)
+      if (!focusable.length) {
+        event.preventDefault()
+        dialog?.focus()
+        return
+      }
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (!dialog?.contains(document.activeElement)) {
+        event.preventDefault()
+        const nextFocus = event.shiftKey ? last : first
+        nextFocus.focus()
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      previousFocus?.focus()
+    }
+  }, [dialogRef])
+}
 
 function readNotes(): Note[] {
   try {
@@ -61,6 +117,8 @@ function App() {
   const [activeNoteId, setActiveNoteId] = useState<string | null>(null)
   const [showUpload, setShowUpload] = useState(false)
   const [toast, setToast] = useState('')
+  const headerSearchRef = useRef<HTMLInputElement>(null)
+  const resultsSearchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     try {
@@ -75,6 +133,23 @@ function App() {
     const timeout = window.setTimeout(() => setToast(''), 2800)
     return () => window.clearTimeout(timeout)
   }, [toast])
+
+  useEffect(() => {
+    function handleSearchShortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        if (activeNoteId || showUpload) return
+        const headerSearch = headerSearchRef.current
+        const searchInput =
+          headerSearch && headerSearch.offsetParent !== null
+            ? headerSearch
+            : resultsSearchRef.current
+        searchInput?.focus()
+      }
+    }
+    document.addEventListener('keydown', handleSearchShortcut)
+    return () => document.removeEventListener('keydown', handleSearchShortcut)
+  }, [activeNoteId, showUpload])
 
   const filteredNotes = useMemo(() => {
     const searchTerm = query.trim().toLowerCase()
@@ -160,6 +235,7 @@ function App() {
             <label className="search-box header-search">
               <Search size={17} aria-hidden="true" />
               <input
+                ref={headerSearchRef}
                 aria-label="Search notes"
                 placeholder="Search notes, subjects..."
                 value={query}
@@ -243,6 +319,7 @@ function App() {
                 <label className="search-box results-search">
                   <Search size={16} aria-hidden="true" />
                   <input
+                    ref={resultsSearchRef}
                     aria-label="Search by subject or topic"
                     placeholder="Try “constitutional law”"
                     value={query}
@@ -344,12 +421,7 @@ function NoteCard({
   return (
     <article
       className={`note-card${featured ? ' note-card-featured' : ''}`}
-      tabIndex={0}
       onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && event.target === event.currentTarget) onOpen()
-      }}
-      aria-label={`Open ${note.title}`}
     >
       <div className="card-topline">
         <span className={`file-badge file-${note.fileType.toLowerCase()}`}>
@@ -358,7 +430,7 @@ function NoteCard({
         <span className="semester-badge">SEM {note.semester}</span>
       </div>
       <span className="subject-label">{note.subject}</span>
-      <h3>{note.title}</h3>
+      <h3><button type="button" className="card-title-button">{note.title}</button></h3>
       <p className="note-description">{note.description}</p>
       <div className="syllabus-tags">
         {note.syllabus.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}
@@ -397,6 +469,8 @@ function NoteDialog({
 }) {
   const [comment, setComment] = useState('')
   const [showPreview, setShowPreview] = useState(false)
+  const dialogRef = useRef<HTMLElement>(null)
+  useDialogKeyboard(dialogRef, onClose)
 
   function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -408,7 +482,7 @@ function NoteDialog({
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="dialog note-dialog" role="dialog" aria-modal="true" aria-labelledby="note-dialog-title">
+      <section ref={dialogRef} className="dialog note-dialog" role="dialog" aria-modal="true" aria-labelledby="note-dialog-title" tabIndex={-1}>
         <button className="icon-button dialog-close" onClick={onClose} aria-label="Close note details"><X size={19} /></button>
         <div className="dialog-scroll">
           <div className="detail-eyebrow"><span className={`file-badge file-${note.fileType.toLowerCase()}`}><FileText size={13} /> {note.fileType}</span><span>Shared {formatDate(note.createdAt)}</span></div>
@@ -474,6 +548,8 @@ function UploadDialog({
 }) {
   const [fileName, setFileName] = useState('')
   const [error, setError] = useState('')
+  const dialogRef = useRef<HTMLElement>(null)
+  useDialogKeyboard(dialogRef, onClose)
 
   function submitNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -519,7 +595,7 @@ function UploadDialog({
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="dialog upload-dialog" role="dialog" aria-modal="true" aria-labelledby="upload-dialog-title">
+      <section ref={dialogRef} className="dialog upload-dialog" role="dialog" aria-modal="true" aria-labelledby="upload-dialog-title" tabIndex={-1}>
         <button className="icon-button dialog-close" onClick={onClose} aria-label="Close upload form"><X size={19} /></button>
         <div className="upload-heading">
           <span className="upload-icon"><Upload size={19} /></span>
